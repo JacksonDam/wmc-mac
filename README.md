@@ -41,7 +41,7 @@ and full-screen video, and the Settings pages. Online Spotlight and Help
 On XP Media Center Edition 2002: the same as on 2005. Help and its online
 pages don't open yet, and My TV waits at "Starting TV".
 
-Tested with the English Windows 7 SP1 and Windows Vista SP2 discs (Home
+Tested with the English Windows 7 SP1 and Windows Vista RTM/SP2 discs (Home
 Premium, 64-bit) and the English Windows XP Media Center Edition 2005 and
 2002 CD 2 on macOS 27, on Apple silicon and (through Rosetta) as an Intel
 Mac. It is built for macOS 11 and later, but functionality on Intel Macs 
@@ -78,6 +78,8 @@ Privacy & Security > Open Anyway. Drop the disc image on it and click
 **From the command line:**
 
 ```sh
+git clone https://github.com/JacksonDam/wmc-mac.git
+cd wmc-mac
 tools/make_app.sh ~/Downloads/windows7.iso
 ```
 
@@ -106,3 +108,7 @@ in a folder named after the app.
 ## Working on the project
 
 See [docs/internals.md](docs/internals.md).
+
+## Licence
+
+The original code in this repository is released under the [MIT License](LICENSE). The screenshots in `docs/images/startmenus.jpg` depict Microsoft's Windows Media Center and are not covered by this licence.

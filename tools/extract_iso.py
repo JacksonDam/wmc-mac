@@ -99,7 +99,7 @@ def unmount(point):
 
 
 def images_with_media_center(wim):
-    out = sevenzip(["l", "-ba", "-ssc-", wim, "*/Windows/ehome/ehshell.exe"])
+    out = sevenzip(["l", "-ba", "-ssc-", "-mis=on", wim, "*/Windows/ehome/ehshell.exe"])
     found = []
     for line in out.splitlines():
         m = re.search(r"(\d+)[/\\]Windows[/\\]ehome[/\\]ehshell\.exe$", line, re.I)
@@ -108,19 +108,61 @@ def images_with_media_center(wim):
     return sorted(set(found))
 
 
-def edition_name(wim, index, scratch):
-    """The image's name from the WIM's XML description ("Windows 7 HOMEPREMIUM",
-    "Windows Vista ULTIMATE")."""
-    fallback = "image %d" % index
+EDITION_LABELS = {
+    "STARTER": "Starter",
+    "STARTERN": "Starter N",
+    "HOMEBASIC": "Home Basic",
+    "HOMEBASICN": "Home Basic N",
+    "HOMEPREMIUM": "Home Premium",
+    "HOMEPREMIUMN": "Home Premium N",
+    "PROFESSIONAL": "Professional",
+    "PROFESSIONALN": "Professional N",
+    "BUSINESS": "Business",
+    "BUSINESSN": "Business N",
+    "ENTERPRISE": "Enterprise",
+    "ENTERPRISEN": "Enterprise N",
+    "ULTIMATE": "Ultimate",
+    "ULTIMATEN": "Ultimate N",
+}
+
+BUILD_LABELS = {
+    6000: "RTM",
+    6001: "SP1",
+    6002: "SP2",
+    7600: "RTM",
+    7601: "SP1",
+}
+
+
+def wim_editions(wim, scratch):
+    """Reads each image's name and build number from the WIM's XML description."""
+    editions = {}
     try:
-        r = subprocess.run([find_7z(), "x", "-y", "-o" + scratch, wim, "[1].xml"], capture_output=True)
+        subprocess.run([find_7z(), "x", "-y", "-mis=on", "-o" + scratch, wim, "[1].xml"], capture_output=True)
         raw = open(os.path.join(scratch, "[1].xml"), "rb").read()
     except OSError:
-        return fallback
+        return editions
     text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
-    m = re.search(r'<IMAGE INDEX="%d">(.*?)</IMAGE>' % index, text, re.S)
-    name = re.search(r"<NAME>([^<]+)</NAME>", m.group(1)) if m else None
-    return name.group(1) if name else fallback
+    for m in re.finditer(r'<IMAGE INDEX="(\d+)">(.*?)</IMAGE>', text, re.S):
+        idx = int(m.group(1))
+        body = m.group(2)
+        name_m = re.search(r"<NAME>([^<]+)</NAME>", body)
+        build_m = re.search(r"<BUILD>(\d+)</BUILD>", body)
+        name = name_m.group(1).strip() if name_m else ("image %d" % idx)
+        build = int(build_m.group(1)) if build_m else None
+        editions[idx] = (name, build)
+    return editions
+
+
+def format_edition(name, build):
+    """Formats e.g. ('Windows 7 HOMEPREMIUM', 7601) -> 'Windows 7 SP1 (Home Premium)'."""
+    sp = BUILD_LABELS.get(build)
+    m = re.match(r"^(Windows (?:7|Vista))\s+([A-Z]+)$", name)
+    if m:
+        os_name, ed_key = m.group(1), m.group(2)
+        ed = EDITION_LABELS.get(ed_key, ed_key)
+        return "%s%s (%s)" % (os_name, (" " + sp) if sp else "", ed)
+    return "%s (%s)" % (name, sp) if sp and sp not in name else name
 
 
 def architecture(exe):
@@ -196,6 +238,14 @@ def main():
     iso, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     if not os.path.isfile(iso):
         fail("no such file: " + iso)
+    try:
+        with open(iso, "rb"):
+            pass
+    except PermissionError:
+        fail("macOS blocked reading %s — allow access in System Settings > Privacy & Security > "
+             "Files and Folders, or move the disc image to another folder" % os.path.basename(iso))
+    except OSError as e:
+        fail("could not open %s: %s" % (os.path.basename(iso), e.strerror or e))
     os.makedirs(out, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="wim.", dir=out)
     point = None
@@ -228,15 +278,22 @@ def main():
             sevenzip(["x", "-y", "-o" + scratch, iso, "sources/install.wim"])
             wim = find_case(scratch, "sources", "install.wim")
 
+        editions = wim_editions(wim, scratch)
         images = images_with_media_center(wim)
         if not images:
+            if editions:
+                found = ", ".join(format_edition(n, b) for _i, (n, b) in sorted(editions.items()))
+                fail("none of the editions on this disc includes Windows Media Center "
+                     "(found: %s; Starter, Home Basic, Business and the N editions do not)" % found)
             fail("none of the editions on this disc includes Windows Media Center "
                  "(Starter, Home Basic, Business and the N editions do not)")
         index = images[0]
-        name = edition_name(wim, index, scratch)
-        step("Unpacking Windows Media Center from %s" % name)
+        raw_name, build = editions.get(index, ("image %d" % index, None))
+        name = format_edition(raw_name, build)
+        note = " (Media Center is the same in every edition)" if len(images) > 1 else ""
+        step("Unpacking Windows Media Center from %s%s" % (name, note))
         unpacked = os.path.join(scratch, "x")
-        sevenzip(["x", "-y", "-ssc-", "-o" + unpacked, wim,
+        sevenzip(["x", "-y", "-ssc-", "-mis=on", "-o" + unpacked, wim,
                   "%d/Windows/ehome" % index, "%d/Windows/System32/config/SOFTWARE" % index])
         ehome = find_case(unpacked, str(index), "Windows", "ehome")
         software = find_case(unpacked, str(index), "Windows", "System32", "config", "SOFTWARE")
