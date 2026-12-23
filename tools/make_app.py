@@ -23,6 +23,7 @@ library) are downloaded into the work folder; clang and Python come with
 Apple's Command Line Tools (tools/make_app.sh installs those first).
 """
 import ctypes
+import fcntl
 import os
 import plistlib
 import shutil
@@ -110,10 +111,30 @@ def fail(text):
 
 CHILD = None
 BACKGROUND = []
+LOCK = None
 
 
-def stop(signum, _frame):
-    """Stopped (the installer's Stop button): stop the tool running now too."""
+def lock(work):
+    """One build at a time in a work folder: two would unpack and download
+    over each other's files. The tools a build starts hold its lock as well
+    (pass_fds), so it is free only once they have all ended."""
+    global LOCK
+    LOCK = open(os.path.join(work, "lock"), "w")
+    for attempt in range(40):
+        try:
+            fcntl.flock(LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if attempt == 0:
+                step("Waiting for an earlier build to stop")
+            time.sleep(0.25)
+        except OSError:
+            return                                  # (a disk without locks)
+    fail("another build is still running: wait for it to finish or stop it, then try again")
+
+
+def stop_tools():
+    """Stops the tools still running: none may outlive the build."""
     for job in BACKGROUND:
         job.stop()
     if CHILD and CHILD.poll() is None:
@@ -121,6 +142,11 @@ def stop(signum, _frame):
             os.killpg(CHILD.pid, signal.SIGTERM)    # the tool and everything it started
         except OSError:
             pass
+
+
+def stop(signum, _frame):
+    """Stopped (the installer's Stop button, or the installer quit)."""
+    stop_tools()
     print("error: stopped", flush=True)
     sys.exit(1)
 
@@ -135,7 +161,7 @@ def run(cmd, env=None, quiet=False, substeps=False):
     if cmd[0] == sys.executable:
         cmd = [cmd[0], "-B"] + cmd[1:]          # no .pyc files beside the scripts (they may be inside an app)
     p = CHILD = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 errors="replace", start_new_session=True)
+                                 errors="replace", start_new_session=True, pass_fds=[LOCK.fileno()])
     tail = []
     for line in p.stdout:
         line = line.rstrip("\n")
@@ -223,7 +249,8 @@ class FFmpegBuild:
         self.started = time.time()
         self.proc = subprocess.Popen([sys.executable, "-B", "-I", os.path.join(TOOLS, "setup_toolchain.py"),
                                       "--toolchain", toolchain, "--parts", "ffmpeg"],
-                                     stdout=open(self.log, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+                                     stdout=open(self.log, "w"), stderr=subprocess.STDOUT, start_new_session=True,
+                                     pass_fds=[LOCK.fileno()])
 
     def wait_for(self):
         if self.proc.poll() is None:
@@ -497,6 +524,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     os.makedirs(output, exist_ok=True)
     started = time.time()
+    lock(work)
 
     if not shutil.which("clang"):
         fail("clang is missing: install Apple's Command Line Tools (xcode-select --install), "
@@ -546,4 +574,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        stop_tools()

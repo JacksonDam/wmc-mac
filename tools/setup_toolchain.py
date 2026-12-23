@@ -33,6 +33,7 @@ lines, and "progress: <0 to 1>" as the work goes; a failure prints
 FFmpeg is built while the rest is unpacked.
 """
 import concurrent.futures
+import contextlib
 import hashlib
 import os
 import platform
@@ -218,9 +219,7 @@ def download(url, sha256, dest, progress=None):
     if os.path.exists(dest) and sha256_of(dest) == sha256:
         return dest
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    part = dest + ".part"
-    if os.path.exists(part):
-        os.remove(part)
+    part = "%s.%d.part" % (dest, os.getpid())       # this run's own: another run may be fetching the same file
     cmd = ["/usr/bin/curl", "-sSfL", "--retry", "3", "-A", USER_AGENT, "-o", part, url]
     if urllib.parse.urlsplit(url).netloc == "ghcr.io":
         cmd[1:1] = ["-H", "Authorization: Bearer QQ=="]   # anonymous access to Homebrew's public bottles
@@ -651,14 +650,30 @@ def setup_ffmpeg(tc):
     shutil.rmtree(work, ignore_errors=True)
 
 
+def being_fetched(name):
+    """Whether a file in dl/ is a download of a run that is still going
+    (download() puts the run's process number in its name)."""
+    pid = name[:-len(".part")].rpartition(".")[2] if name.endswith(".part") else ""
+    if not pid.isdigit():
+        return False
+    try:
+        os.kill(int(pid), 0)        # (signal 0: only asks whether it is there)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def prune_downloads(tc):
     """Removes downloads no longer part of the pinned set (an older
-    toolchain's, or another processor's)."""
+    toolchain's, or another processor's), and what stopped runs left behind."""
     dl = os.path.join(tc, "dl")
     keep = {os.path.basename(path) for _url, _sha, path, _size in downloads(tc)}
     for name in os.listdir(dl) if os.path.isdir(dl) else []:
-        if name not in keep and not name.endswith(".part"):   # (another run may be fetching it)
-            os.remove(os.path.join(dl, name))
+        if name not in keep and not being_fetched(name):
+            with contextlib.suppress(FileNotFoundError):    # (FFmpeg's run tidies up as well)
+                os.remove(os.path.join(dl, name))
 
 
 def main():

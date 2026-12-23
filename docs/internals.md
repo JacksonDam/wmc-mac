@@ -33,6 +33,8 @@ tools/run.py --show WmcHost
 Media codecs: about 20 seconds). Everything is checked by SHA-256 and
 fetched with the system's `curl`, eight at a time (Python's `urllib` was
 often 30 times slower over HTTPS). `--parts` sets up only some of it.
+`make_app.py` lets one build at a time use a work folder (`lock` in it,
+held by the tools it starts too), and stops those tools however it ends.
 The bottles are Homebrew's builds for macOS 11, pinned as homebrew-core
 had them in July 2023, and used on every Mac: Homebrew builds current
 versions only for the latest few macOS versions, and the official Mono

@@ -32,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
 
+    // A build does not go on without its window: started again, the next one
+    // would find it still at work in the same folder.
+    func applicationWillTerminate(_ note: Notification) { model.cancel() }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         let host = NSHostingView(rootView: AnyView(ContentView().environmentObject(model).frame(width: 620)))
         let size = host.fittingSize
